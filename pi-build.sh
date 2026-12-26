@@ -139,14 +139,16 @@ cd ../..
 
 #libcorrect
 FOLDER="libcorrect"
-URL="https://github.com/quiet/libcorrect"
+URL="https://github.com/offlineartisan/libcorrect"
+LIBCORRECT_REV="e1be46a64346e4ec0c71f0a7984cb081348fd7f7"
 if [ ! -d "$FOLDER" ] ; then
-    git clone $URL $FOLDER
+    git clone --branch reap/opt $URL $FOLDER
     cd "$FOLDER"
 else
     cd "$FOLDER"
-    git pull $URL
+    git fetch $URL reap/opt
 fi
+git checkout $LIBCORRECT_REV
 #needed for github actions
 git fetch --prune --unshallow --tags || true
 git status > /dev/null 2>&1
@@ -158,9 +160,9 @@ cmake ..
 make
 sudo checkinstall \
             -D \
-            --pkgsource="https://github.com/quiet/libcorrect" \
+            --pkgsource="https://github.com/offlineartisan/libcorrect" \
             --pkglicense="BSD-3-Clause License" \
-            --maintainer="https://github.com/quiet" \
+            --maintainer="https://github.com/offlineartisan" \
             --pkgversion="$PACKAGE_VERSION" \
             --pkgrelease="1" \
             --pkgname=libcorrect-dev \

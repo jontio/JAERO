@@ -293,13 +293,23 @@ double  FIR::FIRUpdateAndProcess(double sig)
 {
         buff[ptr]=sig;
         ptr++;if(ptr>=buffsize)ptr=0;//ptr%=buffsize;
-        int tptr=ptr;
-        outsum=0;
-        for(int i=0;i<NumberOfPoints;i++)
+        const double *p = points;
+        const double *b = buff + ptr;
+        int first = buffsize - ptr;
+        if(first > NumberOfPoints)first = NumberOfPoints;
+        double sum = 0.0;
+        for(int i=0;i<first;i++)
         {
-                outsum+=points[i]*buff[tptr];
-                tptr++;if(tptr>=buffsize)tptr=0;//tptr%=buffsize;
+                sum += p[i] * b[i];
         }
+        const double *p2 = points + first;
+        const double *b2 = buff;
+        const int second = NumberOfPoints - first;
+        for(int i=0;i<second;i++)
+        {
+                sum += p2[i] * b2[i];
+        }
+        outsum = sum;
         return outsum;
 }
 
