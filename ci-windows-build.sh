@@ -73,14 +73,16 @@ cd ../../..
 
 #libcorrect
 FOLDER="libcorrect"
-URL="https://github.com/quiet/libcorrect"
+URL="https://github.com/offlineartisan/libcorrect"
+LIBCORRECT_REV="e1be46a64346e4ec0c71f0a7984cb081348fd7f7"
 if [ ! -d "$FOLDER" ] ; then
-    git clone $URL $FOLDER
+    git clone --branch reap/opt $URL $FOLDER
     cd "$FOLDER"
 else
     cd "$FOLDER"
-    git pull $URL
+    git fetch $URL reap/opt
 fi
+git checkout $LIBCORRECT_REV
 rm -fr build
 mkdir build && cd build
 cmake -G "MinGW Makefiles" -DCMAKE_INSTALL_PREFIX:PATH=/mingw64/ ..

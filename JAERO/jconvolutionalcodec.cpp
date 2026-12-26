@@ -1,7 +1,9 @@
 #include "jconvolutionalcodec.h"
 
 #include <QDebug>
+#include <algorithm>
 #include <assert.h>
+#include <cstring>
 #include <math.h>
 #include <iostream>
 
@@ -89,28 +91,41 @@ QVector<int> &JConvolutionalCodec::Decode_hard(const QByteArray& soft_bits_in, i
 }
 QVector<int> &JConvolutionalCodec::Decode_soft(QByteArray& soft_bits_in, int size)//0-->-1 128-->0 255-->1
 {
-
     soft_bits_overlap_buffer_uchar.clear();
-    soft_bits_overlap_buffer_uchar.append(soft_bits_in);
 
     //decode
-    decoded.resize(size/nparitybits);
-    size_t dbits=correct_convolutional_decode_soft(convol,(uchar*)soft_bits_overlap_buffer_uchar.data(),size,(uchar*)decoded.data());
+    const int total_dbits = size / nparitybits;
+    decoded.resize(total_dbits);
+    size_t dbits=correct_convolutional_decode_soft(convol,reinterpret_cast<const uchar*>(soft_bits_in.constData()),static_cast<size_t>(size),reinterpret_cast<uchar*>(decoded.data()));
     assert(dbits>0);
-    dbits=size/nparitybits;
+    (void)dbits;
 
     //unpack bytes
-    decoded_bits.resize(dbits);
-    int bit_ptr=0;
-    for(int i=0;i<decoded.size()&&bit_ptr<((int)dbits);i++)
+    decoded_bits.resize(total_dbits);
+    const uchar *src = reinterpret_cast<const uchar*>(decoded.constData());
+    int *dst = decoded_bits.data();
+    int bit_ptr = 0;
+    const int full_bytes = total_dbits >> 3;
+    for(int i=0;i<full_bytes;i++)
     {
-        uchar uch=decoded[i];
-        for(int k=0;k<8;k++)
+        const uchar uch = src[i];
+        dst[bit_ptr + 0] = (uch >> 7) & 1;
+        dst[bit_ptr + 1] = (uch >> 6) & 1;
+        dst[bit_ptr + 2] = (uch >> 5) & 1;
+        dst[bit_ptr + 3] = (uch >> 4) & 1;
+        dst[bit_ptr + 4] = (uch >> 3) & 1;
+        dst[bit_ptr + 5] = (uch >> 2) & 1;
+        dst[bit_ptr + 6] = (uch >> 1) & 1;
+        dst[bit_ptr + 7] = uch & 1;
+        bit_ptr += 8;
+    }
+    if(bit_ptr < total_dbits)
+    {
+        uchar uch = src[full_bytes];
+        while(bit_ptr < total_dbits)
         {
-            if(uch&128)decoded_bits[bit_ptr]=1;
-             else decoded_bits[bit_ptr]=0;
-            uch<<=1;
-            bit_ptr++;
+            dst[bit_ptr++] = (uch >> 7) & 1;
+            uch <<= 1;
         }
     }
 
@@ -150,52 +165,81 @@ QByteArray& JConvolutionalCodec::Hard_To_Soft_Convert(QByteArray& hard_bits_in)
 
 QVector<int> &JConvolutionalCodec::Decode_Continuous(QByteArray& soft_bits_in)//0-->-1 128-->0 255-->1
 {
-    int k=62;// polys.size()*(paddinglength+constraint_));
+    const int k=62;// polys.size()*(paddinglength+constraint_));
+    const int overlap_len = soft_bits_overlap_buffer_uchar.size();
+    const int in_len = soft_bits_in.size();
+    const int total_len = overlap_len + in_len + paddinglength;
 
-    soft_bits_overlap_buffer_uchar.append(soft_bits_in);
-
-    // add some padding on the back
-    QByteArray filldata;
-    filldata.fill(128,paddinglength);
-    soft_bits_overlap_buffer_uchar.append(filldata);
-
-
-    //decode
-    double bt_size = soft_bits_overlap_buffer_uchar.size();
-    bt_size=(bt_size/nparitybits)/8+1;
-
-    decoded.resize((soft_bits_overlap_buffer_uchar.size()/nparitybits)+1);
-
-    size_t dbits=correct_convolutional_decode_soft(convol,(uchar*)soft_bits_overlap_buffer_uchar.data(),soft_bits_overlap_buffer_uchar.size(),(uchar*)decoded.data());
-    assert(dbits>0);
-
-    dbits=soft_bits_overlap_buffer_uchar.size()/nparitybits;
-
-    //unpack bytes
-    decoded_bits.resize(dbits);
-
-    int bit_ptr=0;
-
-    for(int i=0;i<decoded.size()&&bit_ptr<((int)dbits);i++)
+    soft_bits_overlap_buffer_uchar.resize(total_len);
+    char *overlap_ptr = soft_bits_overlap_buffer_uchar.data();
+    if(in_len > 0)
     {
-        uchar uch=decoded[i];
-
-        for(int k=0;k<8&&bit_ptr<((int)dbits);k++)
-        {
-            if(uch&128)decoded_bits[bit_ptr]=1;
-             else decoded_bits[bit_ptr]=0;
-            uch<<=1;
-            bit_ptr++;
-        }
+        std::memcpy(overlap_ptr + overlap_len, soft_bits_in.constData(), static_cast<size_t>(in_len));
+    }
+    if(paddinglength > 0)
+    {
+        std::memset(overlap_ptr + overlap_len + in_len, 128, static_cast<size_t>(paddinglength));
     }
 
+    //decode
+    const int total_dbits = total_len / nparitybits;
+    decoded.resize(total_dbits + 1);
 
-    //remove the padding bits from the return data
-    decoded_bits=decoded_bits.mid(paddinglength+1, soft_bits_in.size()/nparitybits );
+    size_t dbits=correct_convolutional_decode_soft(convol,reinterpret_cast<const uchar*>(soft_bits_overlap_buffer_uchar.constData()),static_cast<size_t>(total_len),reinterpret_cast<uchar*>(decoded.data()));
+    assert(dbits>0);
+    (void)dbits;
+
+    //unpack only the non-padding output slice directly into decoded_bits
+    const int start_bit = (paddinglength + 1 > 0) ? (paddinglength + 1) : 0;
+    const int req_len = in_len / nparitybits;
+    int out_len = 0;
+    if(start_bit < total_dbits && req_len > 0)
+    {
+        out_len = std::min(req_len, total_dbits - start_bit);
+    }
+
+    decoded_bits.resize(out_len);
+    const uchar *src = reinterpret_cast<const uchar*>(decoded.constData());
+    int *dst = decoded_bits.data();
+    int bit = start_bit;
+    int j = 0;
+    while(j < out_len && (bit & 7) != 0)
+    {
+        dst[j++] = (src[bit >> 3] >> (7 - (bit & 7))) & 1;
+        bit++;
+    }
+    const uchar *byte_ptr = src + (bit >> 3);
+    while(j + 8 <= out_len)
+    {
+        const uchar uch = *byte_ptr++;
+        dst[j + 0] = (uch >> 7) & 1;
+        dst[j + 1] = (uch >> 6) & 1;
+        dst[j + 2] = (uch >> 5) & 1;
+        dst[j + 3] = (uch >> 4) & 1;
+        dst[j + 4] = (uch >> 3) & 1;
+        dst[j + 5] = (uch >> 2) & 1;
+        dst[j + 6] = (uch >> 1) & 1;
+        dst[j + 7] = uch & 1;
+        j += 8;
+        bit += 8;
+    }
+    while(j < out_len)
+    {
+        dst[j++] = (src[bit >> 3] >> (7 - (bit & 7))) & 1;
+        bit++;
+    }
 
     //remove the used data from the padding buffer
-    soft_bits_overlap_buffer_uchar=soft_bits_in.right(k);
-    soft_bits_overlap_buffer_uchar.resize(k);
+    if(in_len >= k)
+    {
+        soft_bits_overlap_buffer_uchar.resize(k);
+        std::memcpy(soft_bits_overlap_buffer_uchar.data(), soft_bits_in.constData() + (in_len - k), static_cast<size_t>(k));
+    }
+    else
+    {
+        soft_bits_overlap_buffer_uchar=soft_bits_in.right(k);
+        soft_bits_overlap_buffer_uchar.resize(k);
+    }
 
     return decoded_bits;
 }
